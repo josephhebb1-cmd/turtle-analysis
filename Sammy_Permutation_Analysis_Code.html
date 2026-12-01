@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sammy turtle — permutation analysis code</title>
+<style>
+  :root { color-scheme: light; }
+  body {
+    margin: 0; padding: 28px;
+    font-family: Arial, Helvetica, sans-serif;
+    color: #24313a; background: #f5f7f8; line-height: 1.5;
+  }
+  main {
+    max-width: 1000px; margin: 0 auto; background: #fff;
+    border: 1px solid #dce3e7; border-radius: 12px; padding: 26px;
+  }
+  h1 { margin: 0 0 8px; font-size: 1.5rem; }
+  p { margin: 0 0 18px; color: #52616b; }
+  details {
+    border: 1px solid #dce3e7; border-radius: 8px; overflow: hidden;
+  }
+  summary {
+    cursor: pointer; padding: 14px 16px; background: #edf2f4;
+    font-weight: 600;
+  }
+  pre {
+    margin: 0; padding: 18px; overflow: auto; max-height: 72vh;
+    background: #17232c; color: #e8eef2;
+    font: 13px/1.55 Consolas, "Courier New", monospace;
+    tab-size: 4; white-space: pre;
+  }
+  .note { margin-top: 14px; font-size: .9rem; }
+  @media (max-width: 600px) { body { padding: 10px; } main { padding: 16px; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Permutation analysis — Python script</h1>
+  <p>ArcGIS Pro (ArcPy) script used to calculate observed and randomised nearest-boat distances across four turtle nesting periods. Expand the section below to view the complete code; the code panel scrolls independently.</p>
+  <details>
+    <summary>View full Python script</summary>
+    <pre><code>import arcpy
+import os
+import csv
+import statistics
+
+arcpy.env.overwriteOutput = True
+
+# -----------------------------------------
+# SETTINGS
+# -----------------------------------------
+
+gdb = r&quot;C:\YOUR_PATH\Turtles.gdb&quot;
+output_folder = r&quot;C:\YOUR_PATH&quot;
+
+common_area = os.path.join(gdb, &quot;totalaccessibleareas&quot;)
+
+n_iterations = 9999
+batch_size = 250
+
+periods = [
+    {&quot;period&quot;: &quot;Nesting 1&quot;, &quot;turtle&quot;: &quot;Sammy2&quot;,
+     &quot;boats&quot;: &quot;Shipping_Period2&quot;, &quot;n_points&quot;: 145},
+
+    {&quot;period&quot;: &quot;Nesting 2&quot;, &quot;turtle&quot;: &quot;Sammy_3_Project&quot;,
+     &quot;boats&quot;: &quot;Shipping_Period3&quot;, &quot;n_points&quot;: 108},
+
+    {&quot;period&quot;: &quot;Nesting 3&quot;, &quot;turtle&quot;: &quot;Sammy4&quot;,
+     &quot;boats&quot;: &quot;Shipping_Period4&quot;, &quot;n_points&quot;: 99},
+
+    {&quot;period&quot;: &quot;Nesting 4&quot;, &quot;turtle&quot;: &quot;Sammy5&quot;,
+     &quot;boats&quot;: &quot;Shipping_Period5&quot;, &quot;n_points&quot;: 93}
+]
+
+# -----------------------------------------
+# CHECK INPUTS
+# -----------------------------------------
+
+if not arcpy.Exists(common_area):
+    raise Exception(&quot;Cannot find totalaccessibleareas&quot;)
+
+for p in periods:
+    for key in [&quot;turtle&quot;, &quot;boats&quot;]:
+        if not arcpy.Exists(os.path.join(gdb, p[key])):
+            raise Exception(&quot;Missing dataset: &quot; + p[key])
+
+# -----------------------------------------
+# OUTPUT FILES
+# -----------------------------------------
+
+detailed_csv = os.path.join(
+    output_folder,
+    &quot;Sammy_Permutation_Results_Common_Area.csv&quot;
+)
+
+summary_csv = os.path.join(
+    output_folder,
+    &quot;Sammy_Permutation_Summary_Common_Area.csv&quot;
+)
+
+# Start fresh output files
+with open(detailed_csv, &quot;w&quot;, newline=&quot;&quot;) as f:
+    writer = csv.writer(f)
+    writer.writerow([
+        &quot;Nesting_Period&quot;,
+        &quot;Iteration&quot;,
+        &quot;Random_Mean_Distance&quot;,
+        &quot;Observed_Mean_Distance&quot;
+    ])
+
+with open(summary_csv, &quot;w&quot;, newline=&quot;&quot;) as f:
+    writer = csv.writer(f)
+    writer.writerow([
+        &quot;Nesting_Period&quot;,
+        &quot;Observed_Mean_Distance&quot;,
+        &quot;Random_Mean_Distance&quot;,
+        &quot;Random_2.5_Percentile&quot;,
+        &quot;Random_97.5_Percentile&quot;,
+        &quot;P_Value&quot;
+    ])
+
+# -----------------------------------------
+# PROCESS EACH NESTING PERIOD
+# -----------------------------------------
+
+for p in periods:
+
+    period = p[&quot;period&quot;]
+    turtle_fc = os.path.join(gdb, p[&quot;turtle&quot;])
+    boats_fc = os.path.join(gdb, p[&quot;boats&quot;])
+    n_points = p[&quot;n_points&quot;]
+
+    print(&quot;\nStarting &quot; + period)
+
+    # -------------------------------------
+    # OBSERVED MEAN DISTANCE
+    # -------------------------------------
+
+    observed_fc = os.path.join(gdb, &quot;Observed_Temp&quot;)
+
+    if arcpy.Exists(observed_fc):
+        arcpy.management.Delete(observed_fc)
+
+    arcpy.management.CopyFeatures(turtle_fc, observed_fc)
+    arcpy.analysis.Near(observed_fc, boats_fc)
+
+    distances = [
+        row[0] for row in
+        arcpy.da.SearchCursor(observed_fc, [&quot;NEAR_DIST&quot;])
+        if row[0] is not None and row[0] &gt;= 0
+    ]
+
+    if not distances:
+        raise Exception(&quot;No observed distances for &quot; + period)
+
+    observed_mean = statistics.mean(distances)
+
+    arcpy.management.Delete(observed_fc)
+
+    print(&quot;Observed mean:&quot;, round(observed_mean, 2))
+
+    # -------------------------------------
+    # RANDOM SIMULATIONS IN SMALL BATCHES
+    # -------------------------------------
+
+    random_fc = os.path.join(gdb, &quot;RandomBatch_Temp&quot;)
+
+    random_means = []
+    completed = 0
+
+    while completed &lt; n_iterations:
+
+        current_batch = min(
+            batch_size,
+            n_iterations - completed
+        )
+
+        points_to_create = current_batch * n_points
+
+        if arcpy.Exists(random_fc):
+            arcpy.management.Delete(random_fc)
+
+        print(
+            period,
+            &quot;- generating iterations&quot;,
+            completed + 1,
+            &quot;to&quot;,
+            completed + current_batch
+        )
+
+        # Generate random points
+        arcpy.management.CreateRandomPoints(
+            out_path=gdb,
+            out_name=&quot;RandomBatch_Temp&quot;,
+            constraining_feature_class=common_area,
+            number_of_points_or_field=points_to_create
+        )
+
+        # Calculate distance to nearest boat
+        arcpy.analysis.Near(random_fc, boats_fc)
+
+        # Read distances in Object ID order
+        oid_field = arcpy.Describe(random_fc).OIDFieldName
+
+        sums = [0.0] * current_batch
+        counts = [0] * current_batch
+
+        with arcpy.da.SearchCursor(
+            random_fc,
+            [&quot;OID@&quot;, &quot;NEAR_DIST&quot;],
+            sql_clause=(None, &quot;ORDER BY &quot; + oid_field)
+        ) as cursor:
+
+            for index, row in enumerate(cursor):
+
+                iteration_index = index // n_points
+
+                if row[1] is not None and row[1] &gt;= 0:
+                    sums[iteration_index] += row[1]
+                    counts[iteration_index] += 1
+
+        # Calculate each iteration&#x27;s mean
+        batch_means = []
+
+        for i in range(current_batch):
+
+            if counts[i] != n_points:
+                raise Exception(
+                    &quot;Unexpected point count in &quot; + period
+                )
+
+            batch_means.append(sums[i] / counts[i])
+
+        random_means.extend(batch_means)
+
+        # Save this batch immediately
+        with open(detailed_csv, &quot;a&quot;, newline=&quot;&quot;) as f:
+            writer = csv.writer(f)
+
+            for value in batch_means:
+                writer.writerow([
+                    period,
+                    completed + 1,
+                    value,
+                    observed_mean
+                ])
+                completed += 1
+
+        # Remove temporary points
+        arcpy.management.Delete(random_fc)
+
+        print(
+            period,
+            &quot;- completed&quot;,
+            completed,
+            &quot;of&quot;,
+            n_iterations
+        )
+
+    # -------------------------------------
+    # TWO-SIDED TEST
+    # -------------------------------------
+
+    random_average = statistics.mean(random_means)
+
+    observed_difference = abs(
+        observed_mean - random_average
+    )
+
+    p_value = (
+        sum(
+            abs(value - random_average) &gt;= observed_difference
+            for value in random_means
+        ) + 1
+    ) / (n_iterations + 1)
+
+    ordered = sorted(random_means)
+
+    lower_95 = ordered[int(0.025 * n_iterations)]
+    upper_95 = ordered[int(0.975 * n_iterations)]
+
+    # -------------------------------------
+    # SAVE SUMMARY IMMEDIATELY
+    # -------------------------------------
+
+    with open(summary_csv, &quot;a&quot;, newline=&quot;&quot;) as f:
+        writer = csv.writer(f)
+
+        writer.writerow([
+            period,
+            observed_mean,
+            random_average,
+            lower_95,
+            upper_95,
+            p_value
+        ])
+
+    print(&quot;\n&quot; + period + &quot; COMPLETED&quot;)
+    print(&quot;Observed mean:&quot;, round(observed_mean, 2))
+    print(&quot;Random mean:&quot;, round(random_average, 2))
+    print(&quot;P-value:&quot;, round(p_value, 4))
+
+# -----------------------------------------
+# FINISHED
+# -----------------------------------------
+
+print(&quot;\nALL FOUR NESTING PERIODS COMPLETED!&quot;)
+print(&quot;Detailed results:&quot;, detailed_csv)
+print(&quot;Summary results:&quot;, summary_csv)
+</code></pre>
+  </details>
+  <p class="note">Note: The script uses placeholder paths (C:\YOUR_PATH). Actual file paths were set locally in the ArcGIS Pro environment.</p>
+</main>
+</body>
+</html>
